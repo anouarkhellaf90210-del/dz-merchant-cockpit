@@ -72,8 +72,13 @@ object CockpitApiClient {
     @Volatile var realtimeUrl: String = ""
     @Volatile var realtimeKey: String = ""
     @Volatile var lastStoreId: String = ""
+    @Volatile var activePairToken: String = ""
+    @Volatile var activeOwnerPin: String = ""
 
-    fun fetchCockpit(storeSlug: String = "all"): CockpitPayload? {
+    fun fetchCockpit(storeSlug: String = ""): CockpitPayload? {
+        if (activeOwnerPin.isBlank() && (storeSlug.isBlank() || storeSlug == "all" || activePairToken.isBlank())) {
+            return null
+        }
         var conn: HttpURLConnection? = null
         return try {
             val url = URL("$BASE_URL?store=$storeSlug")
@@ -81,6 +86,8 @@ object CockpitApiClient {
                 requestMethod = "GET"
                 setRequestProperty("X-Dz-App-Ver", "2")
                 setRequestProperty("X-Cockpit-Secret", BuildConfig.COCKPIT_APP_SECRET)
+                if (activePairToken.isNotBlank()) setRequestProperty("X-Store-Pair-Token", activePairToken)
+                if (activeOwnerPin.isNotBlank()) setRequestProperty("X-Owner-Pin", activeOwnerPin)
                 connectTimeout = 8000
                 readTimeout = 8000
                 useCaches = false
@@ -220,6 +227,8 @@ object CockpitApiClient {
                 requestMethod = "POST"
                 setRequestProperty("X-Dz-App-Ver", "2")
                 setRequestProperty("X-Cockpit-Secret", BuildConfig.COCKPIT_APP_SECRET)
+                if (activePairToken.isNotBlank()) setRequestProperty("X-Store-Pair-Token", activePairToken)
+                if (activeOwnerPin.isNotBlank()) setRequestProperty("X-Owner-Pin", activeOwnerPin)
                 connectTimeout = 8000
                 readTimeout = 8000
                 doOutput = true
@@ -250,6 +259,8 @@ object CockpitApiClient {
                 requestMethod = "POST"
                 setRequestProperty("X-Dz-App-Ver", "2")
                 setRequestProperty("X-Cockpit-Secret", BuildConfig.COCKPIT_APP_SECRET)
+                if (activePairToken.isNotBlank()) setRequestProperty("X-Store-Pair-Token", activePairToken)
+                if (activeOwnerPin.isNotBlank()) setRequestProperty("X-Owner-Pin", activeOwnerPin)
                 connectTimeout = 9000
                 readTimeout = 9000
                 doOutput = true
@@ -301,6 +312,8 @@ object CockpitApiClient {
                 requestMethod = "POST"
                 setRequestProperty("X-Dz-App-Ver", "2")
                 setRequestProperty("X-Cockpit-Secret", BuildConfig.COCKPIT_APP_SECRET)
+                if (activePairToken.isNotBlank()) setRequestProperty("X-Store-Pair-Token", activePairToken)
+                if (activeOwnerPin.isNotBlank()) setRequestProperty("X-Owner-Pin", activeOwnerPin)
                 connectTimeout = 8000
                 readTimeout = 8000
                 doOutput = true
@@ -337,6 +350,8 @@ object CockpitApiClient {
                 requestMethod = "GET"
                 setRequestProperty("X-Dz-App-Ver", "2")
                 setRequestProperty("X-Cockpit-Secret", BuildConfig.COCKPIT_APP_SECRET)
+                if (activePairToken.isNotBlank()) setRequestProperty("X-Store-Pair-Token", activePairToken)
+                if (activeOwnerPin.isNotBlank()) setRequestProperty("X-Owner-Pin", activeOwnerPin)
                 connectTimeout = 800
                 readTimeout = 800
             }

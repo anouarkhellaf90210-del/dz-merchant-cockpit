@@ -200,8 +200,42 @@ class MerchantCockpitService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         ensureForegroundGuardian()
-        intent?.getStringExtra("store")?.let {
-            if (it.isNotBlank()) storeFilter = it
+        val prefs = getSharedPreferences("dz_merchant_cockpit_prefs", Context.MODE_PRIVATE)
+        val incomingOwnerPin = intent?.getStringExtra("owner_pin")?.trim() ?: ""
+        val incomingStore = intent?.getStringExtra("store")?.trim() ?: ""
+        val incomingPt = intent?.getStringExtra("pair_token")?.trim() ?: ""
+
+        if (incomingOwnerPin.isNotBlank()) {
+            prefs.edit()
+                .putString("owner_master_pin", incomingOwnerPin)
+                .apply()
+            CockpitApiClient.activeOwnerPin = incomingOwnerPin
+            CockpitApiClient.activePairToken = ""
+            storeFilter = if (incomingStore.isNotBlank()) incomingStore else "all"
+        } else if (incomingStore.isNotBlank() && incomingStore != "all" && incomingPt.isNotBlank()) {
+            prefs.edit()
+                .putString("bound_store_slug", incomingStore)
+                .putString("bound_pair_token", incomingPt)
+                .remove("owner_master_pin")
+                .apply()
+            CockpitApiClient.activeOwnerPin = ""
+            CockpitApiClient.activePairToken = incomingPt
+            storeFilter = incomingStore
+        } else {
+            val savedOwnerPin = prefs.getString("owner_master_pin", "")?.trim() ?: ""
+            val savedStore = prefs.getString("bound_store_slug", "")?.trim() ?: ""
+            val savedPt = prefs.getString("bound_pair_token", "")?.trim() ?: ""
+            if (savedOwnerPin.isNotBlank()) {
+                CockpitApiClient.activeOwnerPin = savedOwnerPin
+                CockpitApiClient.activePairToken = ""
+                storeFilter = if (incomingStore.isNotBlank()) incomingStore else "all"
+            } else if (savedStore.isNotBlank() && savedPt.isNotBlank()) {
+                CockpitApiClient.activeOwnerPin = ""
+                CockpitApiClient.activePairToken = savedPt
+                storeFilter = savedStore
+            } else {
+                storeFilter = ""
+            }
         }
         val forceOpen = (intent?.getBooleanExtra("force_open", false) ?: false) || (intent?.getBooleanExtra("expand", false) ?: false)
         val playChimeNow = (intent?.getBooleanExtra("play_chime", false) ?: false) || (intent?.getBooleanExtra("expand", false) ?: false)
