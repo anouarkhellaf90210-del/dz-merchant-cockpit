@@ -74,6 +74,48 @@ object CockpitApiClient {
     @Volatile var lastStoreId: String = ""
     @Volatile var activePairToken: String = ""
     @Volatile var activeOwnerPin: String = ""
+    @Volatile var lastLoginError: String = ""
+
+    fun mobileLogin(emailOrSlug: String, password: String): Pair<String, String>? {
+        lastLoginError = ""
+        var conn: HttpURLConnection? = null
+        return try {
+            val url = URL(BASE_URL)
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                setRequestProperty("X-Dz-App-Ver", "2")
+                setRequestProperty("X-Cockpit-Secret", BuildConfig.COCKPIT_APP_SECRET)
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("Accept", "application/json")
+                connectTimeout = 9000
+                readTimeout = 9000
+                doOutput = true
+            }
+            val payload = JSONObject().apply {
+                put("action", "mobile_login")
+                put("email", emailOrSlug.trim())
+                put("password", password.trim())
+            }
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val raw = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+            val json = JSONObject(raw)
+            if (code == 200 && json.optBoolean("ok", false)) {
+                val slug = json.optString("storeSlug", "").trim()
+                val pt = json.optString("pairToken", "").trim()
+                if (slug.isNotBlank() && pt.isNotBlank()) Pair(slug, pt) else null
+            } else {
+                lastLoginError = json.optString("error", "بيانات الدخول غير صحيحة")
+                null
+            }
+        } catch (_: Exception) {
+            lastLoginError = "تعذر الاتصال بالسيرفر — تحقق من الإنترنت"
+            null
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
+        }
+    }
 
     fun fetchCockpit(storeSlug: String = ""): CockpitPayload? {
         if (activeOwnerPin.isBlank() && (storeSlug.isBlank() || storeSlug == "all" || activePairToken.isBlank())) {

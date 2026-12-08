@@ -27,6 +27,7 @@ class MainActivity : Activity() {
     private var pendingOwnerPin: String = ""
     private var secretTapCount = 0
     private var lastSecretTapMs = 0L
+    private var clipboardCheckedOnFocus = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,8 +45,6 @@ class MainActivity : Activity() {
         }
 
         val prefs = getSharedPreferences("dz_merchant_cockpit_prefs", Context.MODE_PRIVATE)
-
-        // 1) Read deep-link parameters (store + signed pt OR owner_pin)
         val dlStore = (intent?.data?.getQueryParameter("store") ?: intent?.data?.getQueryParameter("slug") ?: "").trim()
         val dlPt = (intent?.data?.getQueryParameter("pt") ?: intent?.data?.getQueryParameter("pair_token") ?: "").trim()
         val dlOwnerPin = (intent?.data?.getQueryParameter("owner_pin") ?: "").trim()
@@ -63,18 +62,12 @@ class MainActivity : Activity() {
             pendingStore = dlStore
             pendingPairToken = dlPt
         } else {
-            // 2) Load persisted binding
             pendingOwnerPin = prefs.getString("owner_master_pin", "")?.trim() ?: ""
             pendingStore = prefs.getString("bound_store_slug", "")?.trim() ?: ""
             pendingPairToken = prefs.getString("bound_pair_token", "")?.trim() ?: ""
-
-            // 3) Auto-pair from clipboard if freshly downloaded from Merchant Dashboard
-            if (pendingOwnerPin.isBlank() && (pendingStore.isBlank() || pendingPairToken.isBlank())) {
-                tryAutoPairFromClipboard(prefs)
-            }
         }
 
-        val isBound = pendingOwnerPin.isNotBlank() || (pendingStore.isNotBlank() && pendingStore != "all" && pendingPairToken.isNotBlank())
+        val isBound = isDeviceBound()
         val forceOpen = intent?.data?.getQueryParameter("event") == "new_order" ||
             intent?.data?.getQueryParameter("open") == "1" ||
             intent?.action == Intent.ACTION_MAIN
@@ -93,38 +86,53 @@ class MainActivity : Activity() {
         renderSetupUi(isBound)
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && !clipboardCheckedOnFocus && !isDeviceBound()) {
+            clipboardCheckedOnFocus = true
+            val prefs = getSharedPreferences("dz_merchant_cockpit_prefs", Context.MODE_PRIVATE)
+            if (tryAutoPairFromClipboard(prefs)) {
+                Toast.makeText(this, "✅ تم ربط الكبسولة بمتجرك تلقائياً", Toast.LENGTH_SHORT).show()
+                if (checkOverlayPermission()) {
+                    startCockpitService(pendingStore, pendingPairToken, "", forceOpen = true)
+                    finish()
+                } else {
+                    renderSetupUi(true)
+                }
+            }
+        }
+    }
+
+    private fun isDeviceBound(): Boolean {
+        return pendingOwnerPin.isNotBlank() ||
+            (pendingStore.isNotBlank() && pendingStore != "all" && pendingPairToken.isNotBlank())
+    }
+
     private fun tryAutoPairFromClipboard(prefs: android.content.SharedPreferences): Boolean {
         return try {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim() ?: ""
-            parseAndSavePairCode(clipText, prefs)
+            if (!clipText.startsWith("DZMERCHANT|")) return false
+            val parts = clipText.split("|").map { it.trim() }.filter { it.isNotEmpty() }
+            val slug = parts.getOrNull(1) ?: return false
+            val pt = when {
+                parts.size >= 4 && parts[3].startsWith("sp1.") -> parts[3]
+                parts.size >= 3 && parts[2].startsWith("sp1.") -> parts[2]
+                else -> ""
+            }
+            if (slug.isBlank() || slug == "all" || pt.isBlank()) return false
+            prefs.edit()
+                .putString("bound_store_slug", slug)
+                .putString("bound_pair_token", pt)
+                .remove("owner_master_pin")
+                .apply()
+            pendingStore = slug
+            pendingPairToken = pt
+            pendingOwnerPin = ""
+            true
         } catch (_: Exception) {
             false
         }
-    }
-
-    private fun parseAndSavePairCode(rawCode: String, prefs: android.content.SharedPreferences): Boolean {
-        val clean = rawCode.trim()
-        if (!clean.startsWith("DZMERCHANT|")) return false
-        val parts = clean.split("|").map { it.trim() }.filter { it.isNotEmpty() }
-        // Supported formats:
-        // DZMERCHANT|<slug>|<origin>|<pt>  OR  DZMERCHANT|<slug>|<pt>
-        val slug = parts.getOrNull(1) ?: return false
-        val pt = when {
-            parts.size >= 4 && parts[3].startsWith("sp1.") -> parts[3]
-            parts.size >= 3 && parts[2].startsWith("sp1.") -> parts[2]
-            else -> ""
-        }
-        if (slug.isBlank() || slug == "all" || pt.isBlank()) return false
-        prefs.edit()
-            .putString("bound_store_slug", slug)
-            .putString("bound_pair_token", pt)
-            .remove("owner_master_pin")
-            .apply()
-        pendingStore = slug
-        pendingPairToken = pt
-        pendingOwnerPin = ""
-        return true
     }
 
     private fun renderSetupUi(isBound: Boolean) {
@@ -138,10 +146,9 @@ class MainActivity : Activity() {
 
         val title = TextView(this).apply {
             text = "كبسولة القيادة الفورية للتاجر 👑"
-            textSize = 19f
+            textSize = 20f
             setTextColor(0xFFFBBF24.toInt())
             gravity = Gravity.CENTER
-            // Secret Owner Multi-Store Mode trigger (5 taps on title)
             setOnClickListener {
                 val now = System.currentTimeMillis()
                 if (now - lastSecretTapMs > 2500L) secretTapCount = 0
@@ -157,67 +164,84 @@ class MainActivity : Activity() {
 
         if (!isBound) {
             val desc = TextView(this).apply {
-                text = "اربط الكبسولة بمتجرك بضغطة واحدة لتستقبل طلبيات متجرك فقط بخصوصية تامة."
+                text = "سجّل الدخول ببيانات متجرك مرة واحدة فقط لتصلك طلبيات متجرك فوراً بخصوصية تامة."
                 textSize = 13f
                 setTextColor(0xFFA1A1AA.toInt())
                 gravity = Gravity.CENTER
-                setPadding(0, 24, 0, 32)
+                setPadding(0, 20, 0, 32)
             }
             layout.addView(desc)
 
-            val openDashBtn = Button(this).apply {
-                text = "فتح لوحة متجري للربط التلقائي 🔗"
+            val emailInput = EditText(this).apply {
+                hint = "البريد الإلكتروني أو اسم رابط المتجر"
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+                setHintTextColor(0xFF71717A.toInt())
+                setTextColor(0xFFFFFFFF.toInt())
+                setBackgroundColor(0xFF18181B.toInt())
+                setPadding(30, 26, 30, 26)
+            }
+            layout.addView(emailInput)
+
+            val spacer1 = TextView(this).apply { text = ""; textSize = 6f }
+            layout.addView(spacer1)
+
+            val passInput = EditText(this).apply {
+                hint = "كلمة مرور المتجر"
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                setHintTextColor(0xFF71717A.toInt())
+                setTextColor(0xFFFFFFFF.toInt())
+                setBackgroundColor(0xFF18181B.toInt())
+                setPadding(30, 26, 30, 26)
+            }
+            layout.addView(passInput)
+
+            val spacer2 = TextView(this).apply { text = ""; textSize = 10f }
+            layout.addView(spacer2)
+
+            val loginBtn = Button(this).apply {
+                text = "دخول وتشغيل كبسولة متجري 👑"
                 setBackgroundColor(0xFFF59E0B.toInt())
                 setTextColor(0xFF000000.toInt())
                 setOnClickListener {
-                    try {
-                        val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://elitemarketdz.top/merchant"))
-                        startActivity(browserIntent)
-                    } catch (_: Exception) {
-                        Toast.makeText(this@MainActivity, "افتح elitemarketdz.top/merchant من المتصفح", Toast.LENGTH_LONG).show()
+                    val em = emailInput.text.toString().trim()
+                    val pw = passInput.text.toString().trim()
+                    if (em.isBlank() || pw.isBlank()) {
+                        Toast.makeText(this@MainActivity, "يرجى إدخال البريد الإلكتروني وكلمة المرور", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
                     }
-                }
-            }
-            layout.addView(openDashBtn)
-
-            val orLabel = TextView(this).apply {
-                text = "— أو الصق كود ربط متجرك يدوياً —"
-                textSize = 11f
-                setTextColor(0xFF71717A.toInt())
-                gravity = Gravity.CENTER
-                setPadding(0, 36, 0, 14)
-            }
-            layout.addView(orLabel)
-
-            val codeInput = EditText(this).apply {
-                hint = "DZMERCHANT|slug|sp1.xxxx"
-                setHintTextColor(0xFF52525B.toInt())
-                setTextColor(0xFFFFFFFF.toInt())
-                setBackgroundColor(0xFF18181B.toInt())
-                setPadding(28, 24, 28, 24)
-            }
-            layout.addView(codeInput)
-
-            val confirmCodeBtn = Button(this).apply {
-                text = "تأكيد الربط وتشغيل الكبسولة ✓"
-                setBackgroundColor(0xFF10B981.toInt())
-                setTextColor(0xFF000000.toInt())
-                setOnClickListener {
-                    val ok = parseAndSavePairCode(codeInput.text.toString(), prefs)
-                    if (ok) {
-                        Toast.makeText(this@MainActivity, "✅ تم ربط الكبسولة بمتجرك بنجاح", Toast.LENGTH_SHORT).show()
-                        if (checkOverlayPermission()) {
-                            startCockpitService(pendingStore, pendingPairToken, "", forceOpen = true)
-                            finish()
-                        } else {
-                            renderSetupUi(true)
+                    isEnabled = false
+                    text = "جارٍ التحقق من متجرك..."
+                    Thread {
+                        val res = CockpitApiClient.mobileLogin(em, pw)
+                        runOnUiThread {
+                            isEnabled = true
+                            text = "دخول وتشغيل كبسولة متجري 👑"
+                            if (res != null) {
+                                val (slug, pt) = res
+                                prefs.edit()
+                                    .putString("bound_store_slug", slug)
+                                    .putString("bound_pair_token", pt)
+                                    .remove("owner_master_pin")
+                                    .apply()
+                                pendingStore = slug
+                                pendingPairToken = pt
+                                pendingOwnerPin = ""
+                                Toast.makeText(this@MainActivity, "✅ تم ربط كبسولة متجرك بنجاح", Toast.LENGTH_SHORT).show()
+                                if (checkOverlayPermission()) {
+                                    startCockpitService(slug, pt, "", forceOpen = true)
+                                    finish()
+                                } else {
+                                    renderSetupUi(true)
+                                }
+                            } else {
+                                val errMsg = CockpitApiClient.lastLoginError.ifBlank { "بيانات الدخول غير صحيحة" }
+                                Toast.makeText(this@MainActivity, errMsg, Toast.LENGTH_LONG).show()
+                            }
                         }
-                    } else {
-                        Toast.makeText(this@MainActivity, "كود الربط غير صالح — افتح لوحة متجرك واضغط تفعيل الكبسولة", Toast.LENGTH_LONG).show()
-                    }
+                    }.start()
                 }
             }
-            layout.addView(confirmCodeBtn)
+            layout.addView(loginBtn)
         } else {
             val desc = TextView(this).apply {
                 text = "يرجى منح إذن «الظهور فوق التطبيقات» لتتمكن كبسولة متجرك من الطفو واستقبال الطلبات الحية فوق شاشتك."
