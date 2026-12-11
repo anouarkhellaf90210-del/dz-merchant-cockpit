@@ -79,6 +79,17 @@ class MainActivity : Activity() {
                 ownerPin = pendingOwnerPin,
                 forceOpen = forceOpen
             )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && intent?.action == Intent.ACTION_MAIN) {
+                try {
+                    val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+                    if (pm != null && !pm.isIgnoringBatteryOptimizations(packageName)) {
+                        val batIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                            data = Uri.parse("package:" + packageName)
+                        }
+                        startActivity(batIntent)
+                    }
+                } catch (_: Exception) {}
+            }
             finish()
             return
         }

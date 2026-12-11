@@ -145,7 +145,13 @@ class MerchantCockpitService : Service() {
                 .setOngoing(true)
                 .build()
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    49211,
+                    notification,
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
                     49211,
                     notification,
@@ -230,7 +236,7 @@ class MerchantCockpitService : Service() {
                 builder.setVisibility(android.app.Notification.VISIBILITY_PUBLIC)
             }
 
-            nm.notify((System.currentTimeMillis() % 100000).toInt() + 50000, builder.build())
+            nm.notify(50001, builder.build())
         } catch (_: Exception) {}
     }
 

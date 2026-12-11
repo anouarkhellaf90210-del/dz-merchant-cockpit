@@ -17,10 +17,108 @@ class DzFcmMessagingService : FirebaseMessagingService() {
         registerDeviceToken(applicationContext, token, force = true)
     }
 
+    private fun fireDirectFcmUrgentAlert(slug: String, customerName: String, total: String) {
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+            @Suppress("DEPRECATION")
+            val wl = pm?.newWakeLock(
+                android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                "dzmerchant:FcmDirectWakeup"
+            )
+            wl?.acquire(10_000L)
+        } catch (_: Exception) {}
+
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager ?: return
+            val alertChannelId = "dz_merchant_urgent_order_alerts_v2"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (nm.getNotificationChannel(alertChannelId) == null) {
+                    val chan = android.app.NotificationChannel(
+                        alertChannelId,
+                        "تنبيهات الطلبيات الجديدة الفورية 👑",
+                        android.app.NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        description = "إشعارات صوتية وبصرية فورية فوق شاشة القفل عند وصول طلبية جديدة"
+                        enableLights(true)
+                        enableVibration(true)
+                        vibrationPattern = longArrayOf(0, 300, 150, 300, 150, 500)
+                        lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                    }
+                    nm.createNotificationChannel(chan)
+                }
+            }
+
+            val openIntent = Intent(this, MainActivity::class.java).apply {
+                data = android.net.Uri.parse("dzmerchant://cockpit?event=new_order&open=1")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            } else {
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT
+            }
+            val pendingIntent = android.app.PendingIntent.getActivity(this, 50001, openIntent, piFlags)
+
+            val titleText = if (total.isNotBlank()) {
+                "🛍️ طلبية جديدة • " + total + " د.ج"
+            } else {
+                "👑 طلبية جديدة وصلت المتجر الآن!"
+            }
+            val bodyText = if (customerName.isNotBlank()) {
+                "👤 " + customerName + (if (slug.isNotBlank()) " | 🏪 " + slug else "") + " — اضغط لفتح الكبسولة فوراً"
+            } else {
+                "اضغط هنا لفتح كبسولة التاجر وتأكيد الطلبية فوراً"
+            }
+
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                android.app.Notification.Builder(this, alertChannelId)
+            } else {
+                @Suppress("DEPRECATION")
+                android.app.Notification.Builder(this)
+                    .setPriority(android.app.Notification.PRIORITY_MAX)
+                    .setDefaults(android.app.Notification.DEFAULT_ALL)
+            }
+            builder.setContentTitle(titleText)
+                .setContentText(bodyText)
+                .setStyle(android.app.Notification.BigTextStyle().bigText(bodyText))
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .setFullScreenIntent(pendingIntent, true)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                builder.setCategory(android.app.Notification.CATEGORY_CALL)
+                builder.setVisibility(android.app.Notification.VISIBILITY_PUBLIC)
+            }
+            nm.notify(50001, builder.build())
+        } catch (_: Exception) {}
+    }
+
+    private fun playFallbackFcmChime() {
+        try {
+            val vib = getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vib?.vibrate(android.os.VibrationEffect.createWaveform(longArrayOf(0, 220, 100, 320), -1))
+            } else {
+                @Suppress("DEPRECATION")
+                vib?.vibrate(400)
+            }
+            val tg = android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 100)
+            tg.startTone(android.media.ToneGenerator.TONE_PROP_BEEP2, 350)
+        } catch (_: Exception) {}
+    }
+
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
+        val slug = message.data["store_slug"] ?: ""
+        val customerName = message.data["customer_name"] ?: ""
+        val total = message.data["total"] ?: ""
+
+        // Step 1: Fire instant 0ms lockscreen notification + WakeLock BEFORE FGS
+        fireDirectFcmUrgentAlert(slug, customerName, total)
+
+        // Step 2: Launch floating capsule service with fallback chime if OS blocks FGS
         try {
-            val slug = message.data["store_slug"] ?: ""
             val srvIntent = Intent(this, MerchantCockpitService::class.java).apply {
                 if (slug.isNotBlank()) putExtra("store", slug)
                 putExtra("expand", true)
@@ -34,7 +132,9 @@ class DzFcmMessagingService : FirebaseMessagingService() {
             } else {
                 startService(srvIntent)
             }
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+            playFallbackFcmChime()
+        }
     }
 
     companion object {
