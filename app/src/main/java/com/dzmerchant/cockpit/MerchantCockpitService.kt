@@ -39,7 +39,7 @@ class MerchantCockpitService : Service() {
     private var windowParams: WindowManager.LayoutParams? = null
     private var storeFilter: String = "all"
     private val handler = Handler(Looper.getMainLooper())
-    private val realtimeClient = SupabaseRealtimeClient { triggerSync(forceOpen = false) }
+    // ZERO_IDLE_QUOTA: Event-driven via FCM High-Priority only (no 24/7 Supabase Realtime WS)
     @Volatile private var lastSyncAtMs: Long = 0L
     private var isStealthHidden = false
     private var lastKnownNewOrdersCount = -1
@@ -53,12 +53,7 @@ class MerchantCockpitService : Service() {
     private var bgScheduler: java.util.concurrent.ScheduledExecutorService? = null
     private var screenStateReceiver: android.content.BroadcastReceiver? = null
 
-    private val syncRunnable = object : Runnable {
-        override fun run() {
-            triggerSync(forceOpen = false)
-            handler.postDelayed(this, if (realtimeClient.isConnected) 600000L else 300000L)
-        }
-    }
+    // ZERO_IDLE_QUOTA: Background polling removed; sync runs strictly on FCM wakeup, user tap, or order mutation
 
     
     private fun ensureForegroundGuardian() {
@@ -239,13 +234,20 @@ class MerchantCockpitService : Service() {
         }
         val forceOpen = (intent?.getBooleanExtra("force_open", false) ?: false) || (intent?.getBooleanExtra("expand", false) ?: false)
         val playChimeNow = (intent?.getBooleanExtra("play_chime", false) ?: false) || (intent?.getBooleanExtra("expand", false) ?: false)
+        val isFresh = (intent?.getBooleanExtra("fresh", false) ?: false) || (intent?.getBooleanExtra("from_fcm", false) ?: false)
+        val fromFcm = intent?.getBooleanExtra("from_fcm", false) ?: false
+        if (fromFcm) {
+            try { if (wakeLock?.isHeld == false) wakeLock?.acquire(5000L) } catch (_: Exception) {}
+        }
         exitStealthOnMainThread(openCard = forceOpen)
         if (playChimeNow) {
             cockpitView?.refreshRingtoneLabel()
             playOrderArrivalChime()
         }
-        triggerSync(forceOpen = forceOpen)
-        DzFcmMessagingService.syncCurrentToken(this)
+        triggerSync(forceOpen = forceOpen, fresh = isFresh)
+        if (!fromFcm) {
+            DzFcmMessagingService.syncCurrentToken(this, force = incomingOwnerPin.isNotBlank() || incomingPt.isNotBlank())
+        }
         return START_NOT_STICKY /* QUOTA_SHIELD_COCKPIT_A */
     }
 
@@ -384,7 +386,6 @@ class MerchantCockpitService : Service() {
                     initialY = params.y
                     initialTouchX = event.rawX
                     initialTouchY = event.rawY
-                    triggerSync(forceOpen = false)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -402,7 +403,11 @@ class MerchantCockpitService : Service() {
                     val diffY = abs(event.rawY - initialTouchY)
                     if (diffX < 12 && diffY < 12) {
                         val open = cockpitView?.isCockpitOpen() ?: false
-                        if (open) setWindowFocusable(false)
+                        if (open) {
+                            setWindowFocusable(false)
+                        } else {
+                            triggerSync(forceOpen = false, fresh = true)
+                        }
                         cockpitView?.toggleCockpit(!open)
                     }
                     true
@@ -416,37 +421,7 @@ class MerchantCockpitService : Service() {
         } catch (_: Exception) {}
 
         startLocalWakeupServer()
-        handler.post(syncRunnable)
-
-        bgScheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
-        bgScheduler?.scheduleAtFixedRate({
-            try {
-                if (isServiceAlive) {
-                    val elapsed = System.currentTimeMillis() - lastSyncAtMs
-                    if (!realtimeClient.isConnected && elapsed >= 600000L) {
-                        triggerSync(forceOpen = false)
-                    }
-                }
-            } catch (_: Exception) {}
-        }, 15, 60, java.util.concurrent.TimeUnit.SECONDS)
-
-        try {
-            screenStateReceiver = object : android.content.BroadcastReceiver() {
-                override fun onReceive(ctx: Context?, intent: Intent?) {
-                    if (intent?.action == Intent.ACTION_SCREEN_OFF) {
-                try { realtimeClient.stop() } catch (_: Exception) {}
-            } else if (intent?.action == Intent.ACTION_SCREEN_ON) {
-                        triggerSync(forceOpen = false)
-                    }
-                }
-            }
-            val filter = android.content.IntentFilter().apply {
-                addAction(Intent.ACTION_SCREEN_ON)
-                addAction(Intent.ACTION_SCREEN_OFF)
-                addAction(Intent.ACTION_SCREEN_OFF)
-            }
-            registerReceiver(screenStateReceiver, filter)
-        } catch (_: Exception) {}
+        // ZERO_IDLE_QUOTA: No background schedulers, no screen-on polling, no persistent Realtime socket
     }
 
     private fun setWindowFocusable(focusable: Boolean) {
@@ -669,16 +644,10 @@ class MerchantCockpitService : Service() {
         } catch (_: Exception) {}
     }
 
-    private fun triggerSync(forceOpen: Boolean) {
+    private fun triggerSync(forceOpen: Boolean, fresh: Boolean = false) {
         Thread {
-            val payload = CockpitApiClient.fetchCockpit(storeFilter)
-                lastSyncAtMs = System.currentTimeMillis()
-                if (CockpitApiClient.realtimeUrl.isNotBlank() && CockpitApiClient.realtimeKey.isNotBlank()) {
-                    val rtFilter = if (storeFilter != "all" && CockpitApiClient.lastStoreId.isNotBlank()) {
-                        "store_id=eq.${CockpitApiClient.lastStoreId}"
-                    } else ""
-                    realtimeClient.ensureStarted(CockpitApiClient.realtimeUrl, CockpitApiClient.realtimeKey, rtFilter)
-                }
+            val payload = CockpitApiClient.fetchCockpit(storeFilter, fresh = fresh)
+            lastSyncAtMs = System.currentTimeMillis()
             if (payload != null) {
                 val currentTopNewOrder = payload.orders.firstOrNull { it.stage == "new" }
                 val currentTopId = currentTopNewOrder?.id ?: ""
@@ -724,12 +693,10 @@ class MerchantCockpitService : Service() {
     }
 
     override fun onDestroy() {
-        try { realtimeClient.stop() } catch (_: Exception) {}
         super.onDestroy()
         isServiceAlive = false
         try { bgScheduler?.shutdownNow() } catch (_: Exception) {}
         try { if (screenStateReceiver != null) unregisterReceiver(screenStateReceiver) } catch (_: Exception) {}
-        handler.removeCallbacks(syncRunnable)
         try { activeCustomRingtone?.stop() } catch (_: Exception) {}
         try { wakeLock?.release() } catch (_: Exception) {}
         try { loopbackServer?.close() } catch (_: Exception) {}

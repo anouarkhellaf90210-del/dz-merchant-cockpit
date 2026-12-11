@@ -117,13 +117,13 @@ object CockpitApiClient {
         }
     }
 
-    fun fetchCockpit(storeSlug: String = ""): CockpitPayload? {
+    fun fetchCockpit(storeSlug: String = "", fresh: Boolean = false): CockpitPayload? {
         if (activeOwnerPin.isBlank() && (storeSlug.isBlank() || storeSlug == "all" || activePairToken.isBlank())) {
             return null
         }
         var conn: HttpURLConnection? = null
         return try {
-            val url = URL("$BASE_URL?store=$storeSlug")
+            val url = URL(if (fresh) "$BASE_URL?store=$storeSlug&fresh=1" else "$BASE_URL?store=$storeSlug")
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 setRequestProperty("X-Dz-App-Ver", "2")
