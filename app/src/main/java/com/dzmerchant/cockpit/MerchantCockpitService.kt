@@ -52,6 +52,49 @@ class MerchantCockpitService : Service() {
     @Volatile private var isServiceAlive = true
     private var bgScheduler: java.util.concurrent.ScheduledExecutorService? = null
     private var screenStateReceiver: android.content.BroadcastReceiver? = null
+    @Volatile private var lastActiveOrdersCount: Int = -1
+    private val idleShutdownRunnable = Runnable {
+        val isOpen = cockpitView?.isCockpitOpen() ?: false
+        if (isServiceAlive && !isOpen && lastActiveOrdersCount == 0) {
+            shutdownServiceCleanly(showToast = false)
+        }
+    }
+
+    private fun cancelIdleShutdown() {
+        handler.removeCallbacks(idleShutdownRunnable)
+    }
+
+    private fun evaluateIdleShutdown(activeCount: Int) {
+        lastActiveOrdersCount = activeCount
+        handler.removeCallbacks(idleShutdownRunnable)
+        val isOpen = cockpitView?.isCockpitOpen() ?: false
+        if (activeCount == 0 && !isOpen && isServiceAlive) {
+            handler.postDelayed(idleShutdownRunnable, 45_000L)
+        }
+    }
+
+    private fun shutdownServiceCleanly(showToast: Boolean) {
+        handler.post {
+            cancelIdleShutdown()
+            isServiceAlive = false
+            if (showToast) {
+                Toast.makeText(
+                    this,
+                    "تم إغلاق كبسولة التاجر 💤 • ستستيقظ تلقائياً فور وصول أي طلبية جديدة!",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                } else {
+                    @Suppress("DEPRECATION")
+                    stopForeground(true)
+                }
+            } catch (_: Exception) {}
+            stopSelf()
+        }
+    }
 
     // ZERO_IDLE_QUOTA: Background polling removed; sync runs strictly on FCM wakeup, user tap, or order mutation
 
@@ -236,6 +279,7 @@ class MerchantCockpitService : Service() {
         val playChimeNow = (intent?.getBooleanExtra("play_chime", false) ?: false) || (intent?.getBooleanExtra("expand", false) ?: false)
         val isFresh = (intent?.getBooleanExtra("fresh", false) ?: false) || (intent?.getBooleanExtra("from_fcm", false) ?: false)
         val fromFcm = intent?.getBooleanExtra("from_fcm", false) ?: false
+        cancelIdleShutdown()
         if (fromFcm) {
             try { if (wakeLock?.isHeld == false) wakeLock?.acquire(5000L) } catch (_: Exception) {}
         }
@@ -244,7 +288,7 @@ class MerchantCockpitService : Service() {
             cockpitView?.refreshRingtoneLabel()
             playOrderArrivalChime()
         }
-        triggerSync(forceOpen = forceOpen, fresh = isFresh)
+        triggerSync(forceOpen = forceOpen, fresh = isFresh, fromFcm = fromFcm)
         if (!fromFcm) {
             DzFcmMessagingService.syncCurrentToken(this, force = incomingOwnerPin.isNotBlank() || incomingPt.isNotBlank())
         }
@@ -312,12 +356,10 @@ class MerchantCockpitService : Service() {
                 setWindowFocusable(focusable)
             },
             onHideStealth = {
-                setWindowFocusable(false)
-                enterStealthOnMainThread(showToast = true)
+                shutdownServiceCleanly(showToast = true)
             },
             onCloseService = {
-                setWindowFocusable(false)
-                enterStealthOnMainThread(showToast = false)
+                shutdownServiceCleanly(showToast = false)
             },
             onOrderAction = { orderId, nextStatus ->
                 playOrderArrivalChime()
@@ -329,6 +371,10 @@ class MerchantCockpitService : Service() {
                 Thread {
                     CockpitApiClient.notifyLocalCustomerCapsuleRefresh(nextStatus)
                     CockpitApiClient.updateOrderStatus(orderId, nextStatus)
+                    val ns = nextStatus.lowercase()
+                    if (ns == "delivered" || ns == "cancelled" || ns == "returned") {
+                        triggerSync(forceOpen = false, fresh = true)
+                    }
                 }.start()
             },
             onSaveOrderDetails = { updatedOrder ->
@@ -405,7 +451,11 @@ class MerchantCockpitService : Service() {
                         val open = cockpitView?.isCockpitOpen() ?: false
                         if (open) {
                             setWindowFocusable(false)
+                            if (lastActiveOrdersCount == 0) {
+                                evaluateIdleShutdown(0)
+                            }
                         } else {
+                            cancelIdleShutdown()
                             triggerSync(forceOpen = false, fresh = true)
                         }
                         cockpitView?.toggleCockpit(!open)
@@ -484,7 +534,7 @@ class MerchantCockpitService : Service() {
         }
     }
 
-    private fun wakeUpScreenAndPopup() {
+    private fun wakeUpScreenAndPopup(playChime: Boolean = true) {
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             @Suppress("DEPRECATION")
@@ -496,7 +546,7 @@ class MerchantCockpitService : Service() {
         } catch (_: Exception) {}
 
         exitStealthOnMainThread(openCard = true)
-        playOrderArrivalChime()
+        if (playChime) playOrderArrivalChime()
         Toast.makeText(
             this,
             "👑 طلبية جديدة وصلت المتجر الآن!",
@@ -644,11 +694,16 @@ class MerchantCockpitService : Service() {
         } catch (_: Exception) {}
     }
 
-    private fun triggerSync(forceOpen: Boolean, fresh: Boolean = false) {
+    private fun triggerSync(forceOpen: Boolean, fresh: Boolean = false, fromFcm: Boolean = false) {
         Thread {
             val payload = CockpitApiClient.fetchCockpit(storeFilter, fresh = fresh)
             lastSyncAtMs = System.currentTimeMillis()
             if (payload != null) {
+                val activeOrdersCount = payload.orders.count { o ->
+                    val st = o.stage.lowercase()
+                    val raw = o.status.lowercase()
+                    st != "delivered" && raw != "delivered" && raw != "cancelled" && raw != "returned"
+                }
                 val currentTopNewOrder = payload.orders.firstOrNull { it.stage == "new" }
                 val currentTopId = currentTopNewOrder?.id ?: ""
 
@@ -679,14 +734,26 @@ class MerchantCockpitService : Service() {
 
                 cockpitView?.updatePayload(payload)
 
-                if (hasNewIncomingOrder || forceOpen) {
+                val shouldAlertUrgent = hasNewIncomingOrder || fromFcm
+                if (shouldAlertUrgent || forceOpen) {
                     val alertOrd = currentTopNewOrder ?: payload.orders.firstOrNull()
                     handler.post {
-                        if (hasNewIncomingOrder) {
+                        cancelIdleShutdown()
+                        lastActiveOrdersCount = activeOrdersCount
+                        if (shouldAlertUrgent) {
                             fireUrgentOrderNotification(alertOrd, payload.storeName)
                         }
-                        wakeUpScreenAndPopup()
+                        wakeUpScreenAndPopup(playChime = !fromFcm)
                     }
+                } else {
+                    handler.post {
+                        evaluateIdleShutdown(activeOrdersCount)
+                    }
+                }
+            } else if (fromFcm) {
+                handler.post {
+                    fireUrgentOrderNotification(null, "المتجر")
+                    wakeUpScreenAndPopup(playChime = false)
                 }
             }
         }.start()
@@ -695,6 +762,7 @@ class MerchantCockpitService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         isServiceAlive = false
+        handler.removeCallbacks(idleShutdownRunnable)
         try { bgScheduler?.shutdownNow() } catch (_: Exception) {}
         try { if (screenStateReceiver != null) unregisterReceiver(screenStateReceiver) } catch (_: Exception) {}
         try { activeCustomRingtone?.stop() } catch (_: Exception) {}
