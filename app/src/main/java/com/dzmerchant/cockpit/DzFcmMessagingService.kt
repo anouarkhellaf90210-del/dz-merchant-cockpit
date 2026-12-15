@@ -190,32 +190,41 @@ class DzFcmMessagingService : FirebaseMessagingService() {
                         return@Thread
                     }
 
-                    val payload = JSONObject().apply {
-                        put("device_token", fcmToken)
-                        put("role", "merchant")
-                        put("store_slug", effectiveSlug)
-                        put("tracking_token", "merchant")
-                        if (!isOwner && pairToken.isNotBlank()) {
-                            put("pair_token", pairToken)
+                    fun postFcmToken(useOwner: Boolean, targetSlug: String): Int {
+                        val payload = JSONObject().apply {
+                            put("device_token", fcmToken)
+                            put("role", "merchant")
+                            put("store_slug", targetSlug)
+                            put("tracking_token", "merchant")
+                            if (!useOwner && pairToken.isNotBlank()) {
+                                put("pair_token", pairToken)
+                            }
                         }
-                    }
-                    val conn = (URL("https://elitemarketdz.top/api/push/fcm-token").openConnection() as HttpURLConnection).apply {
-                        requestMethod = "POST"
-                        connectTimeout = 5000
-                        readTimeout = 5000
-                        doOutput = true
-                        setRequestProperty("Content-Type", "application/json")
-                        setRequestProperty("X-Dz-App-Ver", "2")
-                        setRequestProperty("X-Cockpit-Secret", BuildConfig.COCKPIT_APP_SECRET)
-                        if (isOwner) {
-                            setRequestProperty("X-Owner-Pin", ownerPin)
-                        } else if (pairToken.isNotBlank()) {
-                            setRequestProperty("X-Store-Pair-Token", pairToken)
+                        val conn = (URL("https://elitemarketdz.top/api/push/fcm-token").openConnection() as HttpURLConnection).apply {
+                            requestMethod = "POST"
+                            connectTimeout = 5000
+                            readTimeout = 5000
+                            doOutput = true
+                            setRequestProperty("Content-Type", "application/json")
+                            setRequestProperty("X-Dz-App-Ver", "2")
+                            setRequestProperty("X-Cockpit-Secret", BuildConfig.COCKPIT_APP_SECRET)
+                            if (useOwner) {
+                                setRequestProperty("X-Owner-Pin", ownerPin)
+                            } else if (pairToken.isNotBlank()) {
+                                setRequestProperty("X-Store-Pair-Token", pairToken)
+                            }
                         }
+                        OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
+                        val resCode = conn.responseCode
+                        conn.disconnect()
+                        return resCode
                     }
-                    OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
-                    val code = conn.responseCode
-                    conn.disconnect()
+
+                    var code = postFcmToken(useOwner = isOwner, targetSlug = effectiveSlug)
+                    if (code !in 200..299 && isOwner && boundSlug.isNotBlank() && boundSlug != "all" && pairToken.isNotBlank()) {
+                        // Automatic store pair_token fallback if saved owner_master_pin is rejected (401/403)
+                        code = postFcmToken(useOwner = false, targetSlug = boundSlug)
+                    }
                     if (code in 200..299) {
                         prefs.edit()
                             .putString("fcm_last_synced_sig", sig)
