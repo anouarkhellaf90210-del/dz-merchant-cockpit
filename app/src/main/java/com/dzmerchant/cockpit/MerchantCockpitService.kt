@@ -578,12 +578,66 @@ class MerchantCockpitService : Service() {
                                 line = reader.readLine()
                             }
 
-                            val shouldForceOpen = reqLine.contains("event=new_order") || reqLine.contains("open=1")
-                            if (shouldForceOpen) {
-                                storeFilter = "all"
-                                handler.post { wakeUpScreenAndPopup() }
+                            val pathPart = reqLine.split(" ").getOrNull(1) ?: ""
+                            val reqUri = try { Uri.parse("http://127.0.0.1" + pathPart) } catch (_: Exception) { null }
+                            val reqStore = (reqUri?.getQueryParameter("store") ?: reqUri?.getQueryParameter("slug") ?: "").trim()
+                            val reqPt = (reqUri?.getQueryParameter("pt") ?: reqUri?.getQueryParameter("pair_token") ?: "").trim()
+                            val reqOwnerPin = (reqUri?.getQueryParameter("owner_pin") ?: "").trim()
+                            val isNewOrder = reqUri?.getQueryParameter("event") == "new_order" || reqLine.contains("event=new_order")
+                            val shouldForceOpen = isNewOrder || reqUri?.getQueryParameter("open") == "1" || reqLine.contains("open=1")
+
+                            val prefs = getSharedPreferences("dz_merchant_cockpit_prefs", Context.MODE_PRIVATE)
+                            val existingOwnerPin = CockpitApiClient.activeOwnerPin.ifBlank {
+                                prefs.getString("owner_master_pin", "")?.trim() ?: ""
                             }
-                            triggerSync(forceOpen = shouldForceOpen)
+
+                            var needFcmResync = false
+                            if (reqOwnerPin.isNotBlank()) {
+                                prefs.edit().putString("owner_master_pin", reqOwnerPin).apply()
+                                CockpitApiClient.activeOwnerPin = reqOwnerPin
+                                CockpitApiClient.activePairToken = ""
+                                storeFilter = reqStore.ifBlank { "all" }
+                                needFcmResync = true
+                            } else if (reqStore.isNotBlank() && reqStore != "all") {
+                                if (existingOwnerPin.isNotBlank()) {
+                                    // SOVEREIGN_OWNER_SHIELD: keep global owner PIN while switching view to selected store
+                                    CockpitApiClient.activeOwnerPin = existingOwnerPin
+                                    CockpitApiClient.activePairToken = ""
+                                    storeFilter = reqStore
+                                } else if (reqPt.isNotBlank()) {
+                                    prefs.edit()
+                                        .putString("bound_store_slug", reqStore)
+                                        .putString("bound_pair_token", reqPt)
+                                        .apply()
+                                    CockpitApiClient.activeOwnerPin = ""
+                                    CockpitApiClient.activePairToken = reqPt
+                                    storeFilter = reqStore
+                                    needFcmResync = true
+                                } else {
+                                    storeFilter = reqStore
+                                }
+                            } else if (isNewOrder) {
+                                if (existingOwnerPin.isNotBlank()) {
+                                    CockpitApiClient.activeOwnerPin = existingOwnerPin
+                                    storeFilter = "all"
+                                } else {
+                                    val savedStore = prefs.getString("bound_store_slug", "")?.trim() ?: ""
+                                    if (savedStore.isNotBlank()) storeFilter = savedStore
+                                }
+                            }
+
+                            if (shouldForceOpen) {
+                                cancelIdleShutdown()
+                                if (isNewOrder) {
+                                    handler.post { wakeUpScreenAndPopup(playChime = true) }
+                                } else {
+                                    exitStealthOnMainThread(openCard = true)
+                                }
+                            }
+                            if (needFcmResync) {
+                                DzFcmMessagingService.syncCurrentToken(this@MerchantCockpitService, force = true)
+                            }
+                            triggerSync(forceOpen = isNewOrder, fresh = true)
 
                             val out: OutputStream = client.getOutputStream()
                             val body = "{\"ok\":true,\"app\":\"dz-merchant-cockpit\"}"
