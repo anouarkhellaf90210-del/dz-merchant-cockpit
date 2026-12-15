@@ -24,14 +24,14 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.2'
 
       - name: Build Debug & Release APKs
         env:
           COCKPIT_APP_SECRET: ${{ secrets.COCKPIT_APP_SECRET }}
         run: |
-          gradle wrapper --gradle-version 8.2
-          chmod +x gradlew
-          ./gradlew assembleDebug assembleRelease --no-daemon --stacktrace
+          gradle assembleDebug assembleRelease --no-daemon --stacktrace
           mkdir -p release-out
           cp app/build/outputs/apk/debug/app-debug.apk release-out/DZ-Merchant-Cockpit.apk
           cp app/build/outputs/apk/debug/app-debug.apk release-out/app-debug.apk
