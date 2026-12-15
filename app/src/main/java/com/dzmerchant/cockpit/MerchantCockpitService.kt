@@ -284,8 +284,8 @@ class MerchantCockpitService : Service() {
             val savedPt = prefs.getString("bound_pair_token", "")?.trim() ?: ""
             if (savedOwnerPin.isNotBlank()) {
                 CockpitApiClient.activeOwnerPin = savedOwnerPin
-                CockpitApiClient.activePairToken = ""
-                storeFilter = if (incomingStore.isNotBlank()) incomingStore else "all"
+                CockpitApiClient.activePairToken = savedPt
+                storeFilter = if (incomingStore.isNotBlank() && incomingStore != "all") incomingStore else savedStore.ifBlank { "all" }
             } else if (savedStore.isNotBlank() && savedPt.isNotBlank()) {
                 CockpitApiClient.activeOwnerPin = ""
                 CockpitApiClient.activePairToken = savedPt
