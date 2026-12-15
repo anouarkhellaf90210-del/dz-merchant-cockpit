@@ -242,6 +242,7 @@ class MerchantCockpitService : Service() {
         val incomingOwnerPin = intent?.getStringExtra("owner_pin")?.trim() ?: ""
         val incomingStore = intent?.getStringExtra("store")?.trim() ?: ""
         val incomingPt = intent?.getStringExtra("pair_token")?.trim() ?: ""
+        val existingOwnerPin = prefs.getString("owner_master_pin", "")?.trim() ?: ""
 
         if (incomingOwnerPin.isNotBlank()) {
             prefs.edit()
@@ -251,14 +252,20 @@ class MerchantCockpitService : Service() {
             CockpitApiClient.activePairToken = ""
             storeFilter = if (incomingStore.isNotBlank()) incomingStore else "all"
         } else if (incomingStore.isNotBlank() && incomingStore != "all" && incomingPt.isNotBlank()) {
-            prefs.edit()
-                .putString("bound_store_slug", incomingStore)
-                .putString("bound_pair_token", incomingPt)
-                .remove("owner_master_pin")
-                .apply()
-            CockpitApiClient.activeOwnerPin = ""
-            CockpitApiClient.activePairToken = incomingPt
-            storeFilter = incomingStore
+            if (existingOwnerPin.isNotBlank()) {
+                // SOVEREIGN_OWNER_SHIELD: preserve global owner mode even when launched from a store dashboard
+                CockpitApiClient.activeOwnerPin = existingOwnerPin
+                CockpitApiClient.activePairToken = ""
+                storeFilter = incomingStore
+            } else {
+                prefs.edit()
+                    .putString("bound_store_slug", incomingStore)
+                    .putString("bound_pair_token", incomingPt)
+                    .apply()
+                CockpitApiClient.activeOwnerPin = ""
+                CockpitApiClient.activePairToken = incomingPt
+                storeFilter = incomingStore
+            }
         } else {
             val savedOwnerPin = prefs.getString("owner_master_pin", "")?.trim() ?: ""
             val savedStore = prefs.getString("bound_store_slug", "")?.trim() ?: ""

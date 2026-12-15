@@ -48,19 +48,26 @@ class MainActivity : Activity() {
         val dlStore = (intent?.data?.getQueryParameter("store") ?: intent?.data?.getQueryParameter("slug") ?: "").trim()
         val dlPt = (intent?.data?.getQueryParameter("pt") ?: intent?.data?.getQueryParameter("pair_token") ?: "").trim()
         val dlOwnerPin = (intent?.data?.getQueryParameter("owner_pin") ?: "").trim()
+        val existingOwnerPin = prefs.getString("owner_master_pin", "")?.trim() ?: ""
 
         if (dlOwnerPin.isNotBlank()) {
             prefs.edit().putString("owner_master_pin", dlOwnerPin).apply()
             pendingOwnerPin = dlOwnerPin
             pendingStore = if (dlStore.isNotBlank()) dlStore else "all"
         } else if (dlStore.isNotBlank() && dlStore != "all" && dlPt.isNotBlank()) {
-            prefs.edit()
-                .putString("bound_store_slug", dlStore)
-                .putString("bound_pair_token", dlPt)
-                .remove("owner_master_pin")
-                .apply()
-            pendingStore = dlStore
-            pendingPairToken = dlPt
+            if (existingOwnerPin.isNotBlank()) {
+                // SOVEREIGN_OWNER_SHIELD: never wipe owner_master_pin when opening from a single store dashboard
+                pendingOwnerPin = existingOwnerPin
+                pendingStore = dlStore
+                pendingPairToken = ""
+            } else {
+                prefs.edit()
+                    .putString("bound_store_slug", dlStore)
+                    .putString("bound_pair_token", dlPt)
+                    .apply()
+                pendingStore = dlStore
+                pendingPairToken = dlPt
+            }
         } else {
             pendingOwnerPin = prefs.getString("owner_master_pin", "")?.trim() ?: ""
             pendingStore = prefs.getString("bound_store_slug", "")?.trim() ?: ""
