@@ -248,14 +248,26 @@ class MerchantCockpitService : Service() {
             prefs.edit()
                 .putString("owner_master_pin", incomingOwnerPin)
                 .apply()
+            if (incomingStore.isNotBlank() && incomingStore != "all" && incomingPt.isNotBlank()) {
+                prefs.edit()
+                    .putString("bound_store_slug", incomingStore)
+                    .putString("bound_pair_token", incomingPt)
+                    .apply()
+            }
             CockpitApiClient.activeOwnerPin = incomingOwnerPin
-            CockpitApiClient.activePairToken = ""
+            CockpitApiClient.activePairToken = incomingPt.ifBlank {
+                prefs.getString("bound_pair_token", "")?.trim() ?: ""
+            }
             storeFilter = if (incomingStore.isNotBlank()) incomingStore else "all"
         } else if (incomingStore.isNotBlank() && incomingStore != "all" && incomingPt.isNotBlank()) {
             if (existingOwnerPin.isNotBlank()) {
-                // SOVEREIGN_OWNER_SHIELD: preserve global owner mode even when launched from a store dashboard
+                // SOVEREIGN_OWNER_SHIELD: preserve global owner mode AND store pair_token fallback
+                prefs.edit()
+                    .putString("bound_store_slug", incomingStore)
+                    .putString("bound_pair_token", incomingPt)
+                    .apply()
                 CockpitApiClient.activeOwnerPin = existingOwnerPin
-                CockpitApiClient.activePairToken = ""
+                CockpitApiClient.activePairToken = incomingPt
                 storeFilter = incomingStore
             } else {
                 prefs.edit()
@@ -600,9 +612,15 @@ class MerchantCockpitService : Service() {
                                 needFcmResync = true
                             } else if (reqStore.isNotBlank() && reqStore != "all") {
                                 if (existingOwnerPin.isNotBlank()) {
-                                    // SOVEREIGN_OWNER_SHIELD: keep global owner PIN while switching view to selected store
+                                    // SOVEREIGN_OWNER_SHIELD: keep global owner PIN AND store pair_token fallback
+                                    if (reqPt.isNotBlank()) {
+                                        prefs.edit()
+                                            .putString("bound_store_slug", reqStore)
+                                            .putString("bound_pair_token", reqPt)
+                                            .apply()
+                                        CockpitApiClient.activePairToken = reqPt
+                                    }
                                     CockpitApiClient.activeOwnerPin = existingOwnerPin
-                                    CockpitApiClient.activePairToken = ""
                                     storeFilter = reqStore
                                 } else if (reqPt.isNotBlank()) {
                                     prefs.edit()
@@ -794,6 +812,16 @@ class MerchantCockpitService : Service() {
                 }
 
                 cockpitView?.updatePayload(payload)
+                if (CockpitApiClient.lastFetchError == "OWNER_PIN_MISMATCH_FALLBACK") {
+                    CockpitApiClient.lastFetchError = ""
+                    handler.post {
+                        Toast.makeText(
+                            this,
+                            "⚠️ رمز المالك غير مطابق للسيرفر — تم فتح المتجر بتوكن الربط",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
 
                 val shouldAlertUrgent = hasNewIncomingOrder || fromFcm
                 if (shouldAlertUrgent || forceOpen) {

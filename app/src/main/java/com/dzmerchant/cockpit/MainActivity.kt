@@ -56,10 +56,14 @@ class MainActivity : Activity() {
             pendingStore = if (dlStore.isNotBlank()) dlStore else "all"
         } else if (dlStore.isNotBlank() && dlStore != "all" && dlPt.isNotBlank()) {
             if (existingOwnerPin.isNotBlank()) {
-                // SOVEREIGN_OWNER_SHIELD: never wipe owner_master_pin when opening from a single store dashboard
+                // SOVEREIGN_OWNER_SHIELD: preserve owner_master_pin AND store pair_token fallback
+                prefs.edit()
+                    .putString("bound_store_slug", dlStore)
+                    .putString("bound_pair_token", dlPt)
+                    .apply()
                 pendingOwnerPin = existingOwnerPin
                 pendingStore = dlStore
-                pendingPairToken = ""
+                pendingPairToken = dlPt
             } else {
                 prefs.edit()
                     .putString("bound_store_slug", dlStore)

@@ -75,6 +75,7 @@ object CockpitApiClient {
     @Volatile var activePairToken: String = ""
     @Volatile var activeOwnerPin: String = ""
     @Volatile var lastLoginError: String = ""
+    @Volatile var lastFetchError: String = ""
 
     fun mobileLogin(emailOrSlug: String, password: String): Pair<String, String>? {
         lastLoginError = ""
@@ -123,19 +124,35 @@ object CockpitApiClient {
         }
         var conn: HttpURLConnection? = null
         return try {
-            val url = URL(if (fresh) "$BASE_URL?store=$storeSlug&fresh=1" else "$BASE_URL?store=$storeSlug")
-            conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                setRequestProperty("X-Dz-App-Ver", "2")
-                setRequestProperty("X-Cockpit-Secret", BuildConfig.COCKPIT_APP_SECRET)
-                if (activePairToken.isNotBlank()) setRequestProperty("X-Store-Pair-Token", activePairToken)
-                if (activeOwnerPin.isNotBlank()) setRequestProperty("X-Owner-Pin", activeOwnerPin)
-                connectTimeout = 8000
-                readTimeout = 8000
-                useCaches = false
-                setRequestProperty("Accept", "application/json")
+            lastFetchError = ""
+            val reqUrl = URL(if (fresh) "$BASE_URL?store=$storeSlug&fresh=1" else "$BASE_URL?store=$storeSlug")
+            fun openGet(includeOwnerPin: Boolean): HttpURLConnection {
+                return (reqUrl.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    setRequestProperty("X-Dz-App-Ver", "2")
+                    setRequestProperty("X-Cockpit-Secret", BuildConfig.COCKPIT_APP_SECRET)
+                    if (activePairToken.isNotBlank()) setRequestProperty("X-Store-Pair-Token", activePairToken)
+                    if (includeOwnerPin && activeOwnerPin.isNotBlank()) setRequestProperty("X-Owner-Pin", activeOwnerPin)
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    useCaches = false
+                    setRequestProperty("Accept", "application/json")
+                }
             }
-            if (conn.responseCode != 200) return null
+            conn = openGet(includeOwnerPin = true)
+            var code = conn.responseCode
+            if ((code == 401 || code == 403) && activeOwnerPin.isNotBlank() && activePairToken.isNotBlank() && storeSlug.isNotBlank() && storeSlug != "all") {
+                try { conn.disconnect() } catch (_: Exception) {}
+                conn = openGet(includeOwnerPin = false)
+                code = conn.responseCode
+                if (code == 200) {
+                    lastFetchError = "OWNER_PIN_MISMATCH_FALLBACK"
+                }
+            }
+            if (code != 200) {
+                lastFetchError = "HTTP_" + code
+                return null
+            }
 
             val reader = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8))
             val raw = reader.readText()
