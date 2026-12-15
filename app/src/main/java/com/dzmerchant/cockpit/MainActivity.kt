@@ -95,7 +95,7 @@ class MainActivity : Activity() {
                 expand = isNewOrderEvent || intent?.getBooleanExtra("expand", false) == true,
                 playChime = isNewOrderEvent || intent?.getBooleanExtra("play_chime", false) == true,
                 fresh = isNewOrderEvent || intent?.getBooleanExtra("fresh", false) == true,
-                fromFcm = isNewOrderEvent
+                fromFcm = intent?.getBooleanExtra("from_fcm", false) == true
             )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && intent?.action == Intent.ACTION_MAIN) {
                 try {

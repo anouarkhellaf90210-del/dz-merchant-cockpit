@@ -308,7 +308,7 @@ class MerchantCockpitService : Service() {
             playOrderArrivalChime()
         }
         triggerSync(forceOpen = forceOpen, fresh = isFresh, fromFcm = fromFcm)
-        if (!fromFcm) {
+        if (!fromFcm || incomingOwnerPin.isNotBlank() || incomingPt.isNotBlank()) {
             DzFcmMessagingService.syncCurrentToken(this, force = incomingOwnerPin.isNotBlank() || incomingPt.isNotBlank())
         }
         return START_NOT_STICKY /* QUOTA_SHIELD_COCKPIT_A */
@@ -619,6 +619,7 @@ class MerchantCockpitService : Service() {
                                             .putString("bound_pair_token", reqPt)
                                             .apply()
                                         CockpitApiClient.activePairToken = reqPt
+                                        needFcmResync = true
                                     }
                                     CockpitApiClient.activeOwnerPin = existingOwnerPin
                                     storeFilter = reqStore

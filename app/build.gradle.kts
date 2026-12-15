@@ -12,8 +12,8 @@ android {
         applicationId = "com.dzmerchant.cockpit"
         minSdk = 26
         targetSdk = 34
-        versionCode = 12
-        versionName = "1.0.12"
+        versionCode = 13
+        versionName = "1.0.13"
         val sec = (System.getenv("COCKPIT_APP_SECRET") ?: "").replace("\\", "\\\\").replace("\"", "\\\"")
         buildConfigField("String", "COCKPIT_APP_SECRET", "\"$sec\"")
     }
