@@ -68,8 +68,11 @@ class MainActivity : Activity() {
         }
 
         val isBound = isDeviceBound()
-        val forceOpen = intent?.data?.getQueryParameter("event") == "new_order" ||
+        val isNewOrderEvent = intent?.data?.getQueryParameter("event") == "new_order" ||
+            intent?.getBooleanExtra("from_fcm", false) == true
+        val forceOpen = isNewOrderEvent ||
             intent?.data?.getQueryParameter("open") == "1" ||
+            intent?.getBooleanExtra("force_open", false) == true ||
             intent?.action == Intent.ACTION_MAIN
 
         if (isBound && checkOverlayPermission()) {
@@ -77,7 +80,11 @@ class MainActivity : Activity() {
                 store = if (pendingOwnerPin.isNotBlank()) "all" else pendingStore,
                 pairToken = pendingPairToken,
                 ownerPin = pendingOwnerPin,
-                forceOpen = forceOpen
+                forceOpen = forceOpen,
+                expand = isNewOrderEvent || intent?.getBooleanExtra("expand", false) == true,
+                playChime = isNewOrderEvent || intent?.getBooleanExtra("play_chime", false) == true,
+                fresh = isNewOrderEvent || intent?.getBooleanExtra("fresh", false) == true,
+                fromFcm = isNewOrderEvent
             )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && intent?.action == Intent.ACTION_MAIN) {
                 try {
@@ -91,6 +98,10 @@ class MainActivity : Activity() {
                 } catch (_: Exception) {}
             }
             finish()
+            if (isNewOrderEvent) {
+                @Suppress("DEPRECATION")
+                overridePendingTransition(0, 0)
+            }
             return
         }
 
@@ -386,13 +397,21 @@ class MainActivity : Activity() {
         store: String,
         pairToken: String = "",
         ownerPin: String = "",
-        forceOpen: Boolean = false
+        forceOpen: Boolean = false,
+        expand: Boolean = false,
+        playChime: Boolean = false,
+        fresh: Boolean = false,
+        fromFcm: Boolean = false
     ) {
         val intent = Intent(this, MerchantCockpitService::class.java).apply {
             putExtra("store", store)
             if (pairToken.isNotBlank()) putExtra("pair_token", pairToken)
             if (ownerPin.isNotBlank()) putExtra("owner_pin", ownerPin)
             putExtra("force_open", forceOpen)
+            if (expand) putExtra("expand", true)
+            if (playChime) putExtra("play_chime", true)
+            if (fresh) putExtra("fresh", true)
+            if (fromFcm) putExtra("from_fcm", true)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {

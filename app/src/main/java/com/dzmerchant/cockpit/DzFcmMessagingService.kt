@@ -133,8 +133,25 @@ class DzFcmMessagingService : FirebaseMessagingService() {
                 startService(srvIntent)
             }
         } catch (_: Exception) {
-            playFallbackFcmChime()
-        }
+                try {
+                    val fallbackIntent = Intent(this, MainActivity::class.java).apply {
+                        data = android.net.Uri.parse("dzmerchant://cockpit?event=new_order&open=1")
+                        putExtra("from_fcm", true)
+                        putExtra("force_open", true)
+                        putExtra("expand", true)
+                        putExtra("play_chime", true)
+                        putExtra("fresh", true)
+                        addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_NO_ANIMATION
+                        )
+                    }
+                    startActivity(fallbackIntent)
+                } catch (_: Exception) {
+                    playFallbackFcmChime()
+                }
+            }
     }
 
     companion object {
