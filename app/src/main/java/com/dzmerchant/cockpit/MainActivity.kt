@@ -84,7 +84,7 @@ class MainActivity : Activity() {
 
         if (isBound && checkOverlayPermission()) {
             startCockpitService(
-                store = if (pendingOwnerPin.isNotBlank()) "all" else pendingStore,
+                store = if (pendingOwnerPin.isNotBlank()) pendingStore.ifBlank { "all" } else pendingStore,
                 pairToken = pendingPairToken,
                 ownerPin = pendingOwnerPin,
                 forceOpen = forceOpen,
@@ -363,7 +363,7 @@ class MainActivity : Activity() {
         if (requestCode == OVERLAY_REQ_CODE) {
             if (checkOverlayPermission()) {
                 startCockpitService(
-                    store = if (pendingOwnerPin.isNotBlank()) "all" else pendingStore,
+                    store = if (pendingOwnerPin.isNotBlank()) pendingStore.ifBlank { "all" } else pendingStore,
                     pairToken = pendingPairToken,
                     ownerPin = pendingOwnerPin,
                     forceOpen = true
